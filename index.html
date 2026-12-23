@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Desk Companion</title>
+  <style>
+    body { margin:0; font-family:system-ui,sans-serif; background:#0f1218; color:#eef2f7; display:flex; flex-direction:column; align-items:center; min-height:100vh; padding:16px; gap:12px; }
+    .stage { width:260px; height:260px; border-radius:24px; background:#181e29; display:grid; place-items:center; position:relative; overflow:hidden; }
+    .face { font-size:88px; transition:transform .2s; }
+    .dance { animation:bounce .45s infinite alternate ease-in-out; }
+    .talk { animation:pulse .22s infinite alternate; }
+    @keyframes bounce { from{transform:translateY(0) rotate(-6deg)} to{transform:translateY(-18px) rotate(6deg)} }
+    @keyframes pulse { from{transform:scale(1)} to{transform:scale(1.08)} }
+    .log { width:100%; max-width:440px; background:#151a22; border-radius:12px; padding:12px; min-height:90px; font-size:14px; line-height:1.4; white-space:pre-line; }
+    .controls { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; max-width:440px; }
+    input, button { border-radius:10px; border:1px solid #2b3548; padding:10px 12px; background:#1d2432; color:#fff; }
+    button { cursor:pointer; }
+    video { width:120px; border-radius:10px; opacity:.75; }
+  </style>
+</head>
+<body>
+  <div class="stage"><div id="avatar" class="face">🙂</div></div>
+  <div id="status">Idle</div>
+  <div id="log" class="log">Set your API key, then tap Talk or Dance.</div>
+
+  <div class="controls">
+    <input id="apiKey" type="password" placeholder="Gemini API key" />
+    <button id="saveKey">Save</button>
+    <button id="talkBtn">🎤 Talk</button>
+    <button id="danceBtn">💃 Dance</button>
+    <button id="camBtn">👁️ Watch</button>
+  </div>
+  <video id="cam" autoplay playsinline muted></video>
+
+  <script>
+    const MODEL = "gemini-3.8-flash"; // swap to a free-tier Flash/Flash-Lite ID shown in AI Studio
+    const SYSTEM = `You are a warm, caring desk companion. Keep replies short (1-2 sentences). Start every reply with one tag: [IDLE], [TALK], [CARE], or [DANCE].`;
+
+    const avatar = document.getElementById("avatar");
+    const statusEl = document.getElementById("status");
+    const logEl = document.getElementById("log");
+    const keyInput = document.getElementById("apiKey");
+    keyInput.value = localStorage.getItem("gemini_key") || "";
+
+    let history = [];
+    let watching = false;
+    let lastGreet = 0;
+
+    function setMood(mood) {
+      avatar.className = "face";
+      if (mood === "DANCE") { avatar.textContent = "🕺"; avatar.classList.add("dance"); }
+      else if (mood === "CARE") { avatar.textContent = "🫶"; }
+      else if (mood === "TALK") { avatar.textContent = "😄"; avatar.classList.add("talk"); }
+      else { avatar.textContent = "🙂"; }
+      statusEl.textContent = mood;
+    }
+
+    function speak(text) {
+      if (!("speechSynthesis" in window)) return;
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.onstart = () => avatar.classList.add("talk");
+      u.onend = () => setMood("IDLE");
+      speechSynthesis.speak(u);
+    }
+
+    async function askAI(userText) {
+      const key = localStorage.getItem("gemini_key") || keyInput.value.trim();
+      if (!key) return (logEl.textContent = "Please save a Gemini API key first.");
+
+      history.push({ role: "user", parts: [{ text: userText }] });
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: SYSTEM }] },
+            contents: history.slice(-8)
+          })
+        }
+      );
+      const data = await res.json();
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "[IDLE] Couldn't reach my brain.";
+      const match = raw.match(/^\[(IDLE|TALK|CARE|DANCE)\]\s*/);
+      const mood = match ? match[1] : "TALK";
+      const reply = raw.replace(/^\[(IDLE|TALK|CARE|DANCE)\]\s*/, "");
+
+      history.push({ role: "model", parts: [{ text: raw }] });
+      logEl.textContent = `You: ${userText}\nAI: ${reply}`;
+      setMood(mood);
+      speak(reply);
+    }
+
+    document.getElementById("saveKey").onclick = () => {
+      localStorage.setItem("gemini_key", keyInput.value.trim());
+      logEl.textContent = "Key saved locally.";
+    };
+
+    document.getElementById("danceBtn").onclick = () => {
+      setMood("DANCE");
+      speak("Let's shake it off for a second!");
+    };
+
+    document.getElementById("talkBtn").onclick = () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return askAI("Check in on me and ask if I need a break.");
+      const rec = new SR();
+      rec.lang = "en-US";
+      statusEl.textContent = "Listening...";
+      rec.onresult = (e) => askAI(e.results[0][0].transcript);
+      rec.onerror = () => (statusEl.textContent = "Mic error");
+      rec.start();
+    };
+
+    document.getElementById("camBtn").onclick = async () => {
+      if (watching) { watching = false; statusEl.textContent = "Watch off"; return; }
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+      const video = document.getElementById("cam");
+      video.srcObject = stream;
+      watching = true;
+      statusEl.textContent = "Watching...";
+
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      let prev = null;
+      setInterval(() => {
+        if (!watching || video.readyState < 2) return;
+        canvas.width = 32; canvas.height = 24;
+        ctx.drawImage(video, 0, 0, 32, 24);
+        const frame = ctx.getImageData(0, 0, 32, 24).data;
+        let diff = 0;
+        if (prev) {
+          for (let i = 0; i < frame.length; i += 16) diff += Math.abs(frame[i] - prev[i]);
+        }
+        prev = frame;
+        const now = Date.now();
+        if (diff > 18000 && now - lastGreet > 60000) {
+          lastGreet = now;
+          askAI("I just sat back down or moved in front of the camera. Give a short caring check-in.");
+        }
+      }, 2500);
+    };
+  </script>
+</body>
+</html>
