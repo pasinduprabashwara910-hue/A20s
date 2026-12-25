@@ -25,9 +25,13 @@
       display: flex; gap: 8px;
     }
     .iconBtn {
-      width: 36px; height: 36px; border-radius: 50%;
+      width: 38px; height: 38px; border-radius: 50%;
       background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.16);
       color: #fff; font-size: 16px; display: grid; place-items: center; cursor: pointer;
+      user-select: none; -webkit-user-select: none; touch-action: none;
+    }
+    .iconBtn.recording {
+      background: #ff3b7f; border-color: #ffd1e1; transform: scale(1.08);
     }
     #keyModal {
       position: fixed; inset: 0; background: rgba(0,0,0,0.75);
@@ -43,9 +47,10 @@
     }
     #keyCard button { background: #ff6b9d; border: none; font-weight: 600; cursor: pointer; }
     #subtitle {
-      position: fixed; bottom: 22px; left: 16px; right: 16px; max-width: 420px; margin: 0 auto;
-      text-align: center; font-size: 14px; padding: 10px 16px; border-radius: 16px;
-      background: rgba(15,19,34,0.82); border: 1px solid rgba(255,140,200,0.25);
+      position: fixed; bottom: 18px; left: 16px; right: 16px; max-width: 440px; margin: 0 auto;
+      max-height: 36vh; overflow-y: auto; text-align: left; font-size: 14px; line-height: 1.45;
+      padding: 10px 16px; border-radius: 16px;
+      background: rgba(15,19,34,0.84); border: 1px solid rgba(255,140,200,0.25);
       backdrop-filter: blur(6px);
     }
     video {
@@ -65,13 +70,14 @@
 <body>
   <video id="cam" autoplay playsinline muted></video>
   <div id="topControls">
+    <button id="pttBtn" class="iconBtn" type="button" title="Hold to talk (any language)">🎙️</button>
     <button id="camSwitch" class="iconBtn" type="button" title="Switch Camera">🔄</button>
     <button id="gear" class="iconBtn" type="button" title="API Key Settings">⚙️</button>
   </div>
 
   <div id="wakeOverlay">
-    <h2>Tap anywhere to wake Luna 3D (v8)</h2>
-    <p>Camera, mic & live vision start automatically.</p>
+    <h2>Tap anywhere to wake Luna 3D (v11)</h2>
+    <p>Camera, mic & live vision start automatically. Hold 🎙️ for any language.</p>
   </div>
 
   <div id="keyModal">
@@ -82,7 +88,7 @@
     </div>
   </div>
 
-  <div id="subtitle">[v8] Loading 3D model...</div>
+  <div id="subtitle">[v11] Loading 3D model...</div>
 
   <script type="module">
     import * as THREE from "three";
@@ -95,10 +101,15 @@
       "gemini-2.0-flash"
     ];
     const MODEL_SCALE = 1.0;
-    const MODEL_YAW = -Math.PI / 2; // Opposite of Math.PI / 2 for front view
+    const MODEL_YAW = -Math.PI / 2;
 
-    const SYSTEM = `You are Luna, a lively 3D girl on the user's desk phone. You can see them through the camera and hear them talk. Reply in 1-2 short, natural sentences.
+    const SYSTEM = `You are Luna, a lively 3D girl on the user's desk phone. You can see them through the camera and hear them talk (including audio clips in any language like English, Sinhala, Tamil, or Japanese).
+Always reply in the SAME language the user spoke.
+Length rules:
+- For normal chat, quick reactions, or greetings: reply in 2 to 3 short, natural lines.
+- When the user asks for a story, narrative, deep explanation, or more details: reply in 10 to 15 engaging lines (one line per short sentence or clause, easy to read aloud).
 Start EVERY reply with a mood tag: [IDLE], [TALK], [CARE], or [DANCE].
+Optional language hint: [LANG:en], [LANG:si], [LANG:ta], or [LANG:ja].
 Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF], [TIMER:seconds], [WAVE], [NOD], [SPIN].`;
 
     const subtitle = document.getElementById("subtitle");
@@ -106,6 +117,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     const keyModal = document.getElementById("keyModal");
     const keyInput = document.getElementById("apiKey");
     const camVideo = document.getElementById("cam");
+    const pttBtn = document.getElementById("pttBtn");
     keyInput.value = localStorage.getItem("gemini_key") || "";
 
     const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
@@ -113,7 +125,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.25;
+    renderer.toneMappingExposure = 1.05;
     document.body.prepend(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -122,12 +134,12 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     camera.position.set(0, 1.35, 3.8);
     camera.lookAt(camTarget);
 
-    const hemiLight = new THREE.HemisphereLight(0xff9ce3, 0x22d3ee, 1.35);
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.2);
+    const hemiLight = new THREE.HemisphereLight(0xff9ce3, 0x22d3ee, 1.25);
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.0);
     keyLight.position.set(2.2, 3.5, 2.8);
-    const pinkRim = new THREE.PointLight(0xff4fa3, 4.5, 10);
+    const pinkRim = new THREE.PointLight(0xff4fa3, 4.0, 10);
     pinkRim.position.set(-2.2, 1.8, -1.5);
-    const cyanFill = new THREE.PointLight(0x38bdf8, 3.5, 10);
+    const cyanFill = new THREE.PointLight(0x38bdf8, 3.2, 10);
     cyanFill.position.set(2.0, 1.2, -1.2);
     scene.add(hemiLight, keyLight, pinkRim, cyanFill);
 
@@ -143,10 +155,11 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     let activeAction = null;
     let bones = { head: null, neck: null, lArm: null, rArm: null, spine: null };
     let baseY = 0;
-    let mood = "IDLE", isSpeaking = false, isBusy = false, isSleeping = false;
+    let mood = "IDLE", isSpeaking = false, isBusy = false, isSleeping = false, isRecordingAudio = false;
     let gesture = null, gestureStart = 0, spinRemaining = 0, spinOffset = 0;
-    let facingMode = "user", camStream = null, recog = null, lastVisionCheck = 0;
-    let history = [];
+    let facingMode = "user", camStream = null, audioStream = null, mediaRecorder = null, audioChunks = [];
+    let recog = null, micShouldRun = false, lastVisionCheck = 0;
+    let history = [], speechToken = 0;
 
     function findBone(root, patterns) {
       let found = null;
@@ -166,10 +179,26 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         if (!obj.isMesh) return;
         if (obj.morphTargetDictionary) morphMeshes.push(obj);
 
+        const objName = (obj.name || "").toLowerCase();
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+
         for (const mat of mats) {
           if (!mat) continue;
           if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
+
+          const matName = (mat.name || "").toLowerCase();
+          const isHairOrCard =
+            /hair|lash|brow|fur|fuzz|alpha|trans|lace/i.test(matName) ||
+            /hair|lash|brow|fur|fuzz/i.test(objName);
+
+          if (isHairOrCard) {
+            mat.transparent = true;
+            mat.alphaTest = Math.max(mat.alphaTest || 0, 0.5);
+            mat.depthWrite = true;
+            mat.side = THREE.DoubleSide;
+            mat.needsUpdate = true;
+            continue;
+          }
 
           if (mat.alphaTest > 0 || (mat.transparent && mat.opacity > 0.85)) {
             mat.alphaTest = 0;
@@ -189,8 +218,8 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
           if ("roughness" in mat) mat.roughness = Math.min(mat.roughness ?? 0.7, 0.65);
           if ("emissive" in mat && mat.emissive) {
-            mat.emissive.setHex(0x1b1030);
-            mat.emissiveIntensity = 0.22;
+            mat.emissive.setHex(0x140b24);
+            mat.emissiveIntensity = 0.08;
           }
           mat.needsUpdate = true;
         }
@@ -255,9 +284,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         mixer = new THREE.AnimationMixer(model);
         playMoodClip("idle");
       }
-      subtitle.textContent = "[v8] Ready! Tap to wake Luna.";
+      subtitle.textContent = "[v11] Ready! Tap to wake Luna.";
     }, undefined, () => {
-      subtitle.textContent = "[v8] Could not load girl.glb — check filename and repo root.";
+      subtitle.textContent = "[v11] Could not load girl.glb — check filename and repo root.";
     });
 
     function setMorph(patterns, value) {
@@ -350,25 +379,67 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     }
     animate();
 
-    function speak(text) {
+    function detectLangCode(text, tagHint) {
+      if (tagHint) return tagHint.toLowerCase();
+      if (/[\u0D80-\u0DFF]/.test(text)) return "si";
+      if (/[\u0B80-\u0BFF]/.test(text)) return "ta";
+      if (/[\u3040-\u30FF\u4E00-\u9FFF]/.test(text)) return "ja";
+      return "en";
+    }
+
+    function pickVoiceForLang(langCode) {
+      const voices = speechSynthesis.getVoices() || [];
+      const exact = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(langCode));
+      if (exact) return exact;
+      if (langCode === "en") {
+        return voices.find((v) => /female|samantha|victoria|karen|zira|google.*en/i.test(v.name)) || null;
+      }
+      return null;
+    }
+
+    function stopSpeaking() {
+      speechToken++;
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      isSpeaking = false;
+    }
+
+    function speak(text, langCode = "en") {
       if (!("speechSynthesis" in window) || !text) return;
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      const voices = speechSynthesis.getVoices();
-      const female = voices.find(v => /female|samantha|victoria|karen|zira|google.*en/i.test(v.name));
-      if (female) u.voice = female;
-      u.pitch = 1.25;
-      u.onstart = () => { isSpeaking = true; };
-      u.onend = () => {
-        isSpeaking = false;
-        if (mood === "DANCE") setTimeout(() => { mood = "IDLE"; }, 4000);
+      stopSpeaking();
+      const token = speechToken;
+      const chunks = text
+        .split(/(?<=[.!?।])\s+|\n+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!chunks.length) return;
+
+      const voice = pickVoiceForLang(langCode);
+      let i = 0;
+      isSpeaking = true;
+
+      const nextUtterance = () => {
+        if (token !== speechToken || i >= chunks.length) {
+          if (token === speechToken) {
+            isSpeaking = false;
+            if (mood === "DANCE") setTimeout(() => { mood = "IDLE"; }, 4000);
+          }
+          return;
+        }
+        const u = new SpeechSynthesisUtterance(chunks[i++]);
+        if (voice) u.voice = voice;
+        u.lang = langCode === "si" ? "si-LK" : langCode === "ta" ? "ta-LK" : langCode === "ja" ? "ja-JP" : "en-US";
+        u.pitch = 1.25;
+        u.onend = nextUtterance;
+        u.onerror = nextUtterance;
+        speechSynthesis.speak(u);
       };
-      speechSynthesis.speak(u);
+
+      nextUtterance();
     }
 
     async function startCamera(mode = facingMode) {
       facingMode = mode;
-      if (camStream) camStream.getTracks().forEach(trk => trk.stop());
+      if (camStream) camStream.getTracks().forEach((trk) => trk.stop());
       try {
         camStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: facingMode } },
@@ -398,10 +469,10 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       if (/\[NOD\]/.test(raw)) triggerGesture("NOD");
       if (/\[SPIN\]/.test(raw)) triggerGesture("SPIN");
       const tm = raw.match(/\[TIMER:(\d+)\]/);
-      if (tm) setTimeout(() => speak("Hey, your timer is up!"), Math.min(+tm[1], 86400) * 1000);
+      if (tm) setTimeout(() => speak("Hey, your timer is up!", "en"), Math.min(+tm[1], 86400) * 1000);
     }
 
-    async function callGeminiModel(modelName, key, contents) {
+    async function callGeminiModel(modelName, key, contents, isLongRequest) {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
         {
@@ -409,6 +480,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
           headers: { "Content-Type": "application/json", "x-goog-api-key": key },
           body: JSON.stringify({
             system_instruction: { parts: [{ text: SYSTEM }] },
+            generationConfig: { maxOutputTokens: isLongRequest ? 700 : 180 },
             contents
           })
         }
@@ -417,17 +489,42 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       return { ok: res.ok, status: res.status, data };
     }
 
-    async function askLuna(userText, includeImage = false) {
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const out = String(reader.result || "");
+          resolve(out.split(",")[1] || "");
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function askLuna(userText, includeImage = false, audioPayload = null) {
       const key = (localStorage.getItem("gemini_key") || "").trim();
       if (!key) { keyModal.style.display = "flex"; return; }
       if (isBusy) return;
       isBusy = true;
 
-      const userTurn = { role: "user", parts: [{ text: userText }] };
+      const isLongRequest = /\b(story|tale|explain|details|detail|history|longer|describe|poem)\b/i.test(userText) || Boolean(audioPayload);
+      const parts = [{ text: userText || "Listen to my voice clip and reply naturally in my language." }];
+
+      if (audioPayload?.base64) {
+        parts.push({
+          inline_data: {
+            mime_type: audioPayload.mimeType || "audio/webm",
+            data: audioPayload.base64
+          }
+        });
+      }
+
       if (includeImage && !isSleeping) {
         const b64 = captureFrameBase64();
-        if (b64) userTurn.parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
+        if (b64) parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
       }
+
+      const userTurn = { role: "user", parts };
 
       try {
         const payloadContents = [...history.slice(-6), userTurn];
@@ -435,7 +532,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         let raw = "";
 
         for (const modelName of MODELS) {
-          const { ok, status, data } = await callGeminiModel(modelName, key, payloadContents);
+          const { ok, status, data } = await callGeminiModel(modelName, key, payloadContents, isLongRequest);
           if (!ok) {
             lastErr = `${modelName} (${status}): ${data?.error?.message || "request failed"}`;
             if (status === 401 || status === 403 || status === 429) break;
@@ -447,7 +544,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         }
 
         if (!raw) {
-          subtitle.textContent = `[v8] API error: ${lastErr || "no model responded"}`;
+          subtitle.textContent = `[v11] API error: ${lastErr || "no model responded"}`;
           return;
         }
 
@@ -456,20 +553,83 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
         const m = raw.match(/\[(IDLE|TALK|CARE|DANCE)\]/);
         mood = m ? m[1] : "TALK";
+        const langMatch = raw.match(/\[LANG:([a-z]{2})\]/i);
         const reply = raw.replace(/\[[^\]]+\]\s*/g, " ").trim();
+        const langCode = detectLangCode(reply, langMatch?.[1]);
+
         subtitle.textContent = reply;
-        if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply);
+        subtitle.scrollTop = 0;
+        if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply, langCode);
       } catch (err) {
-        subtitle.textContent = `[v8] Network error: ${err.message || err}`;
+        subtitle.textContent = `[v11] Network error: ${err.message || err}`;
       } finally {
         isBusy = false;
       }
     }
 
+    async function startAudioRecording() {
+      if (isRecordingAudio || isBusy) return;
+      stopSpeaking();
+      micShouldRun = false;
+      try { recog?.stop(); } catch (_) {}
+
+      try {
+        audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : MediaRecorder.isTypeSupported("audio/mp4")
+            ? "audio/mp4"
+            : "";
+        mediaRecorder = mimeType ? new MediaRecorder(audioStream, { mimeType }) : new MediaRecorder(audioStream);
+        audioChunks = [];
+        mediaRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) audioChunks.push(ev.data);
+        };
+        mediaRecorder.onstop = async () => {
+          const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+          audioStream?.getTracks().forEach((t) => t.stop());
+          audioStream = null;
+          isRecordingAudio = false;
+          pttBtn.classList.remove("recording");
+
+          if (blob.size < 400) {
+            subtitle.textContent = "Hold 🎙️ a bit longer to record.";
+            resumeMic();
+            return;
+          }
+          subtitle.textContent = "Listening & detecting language...";
+          const base64 = await blobToBase64(blob);
+          lastVisionCheck = Date.now();
+          await askLuna("Respond to this audio clip in the same language.", true, {
+            base64,
+            mimeType: blob.type || "audio/webm"
+          });
+          resumeMic();
+        };
+        mediaRecorder.start();
+        isRecordingAudio = true;
+        pttBtn.classList.add("recording");
+        subtitle.textContent = "Recording (any language)... release to send.";
+      } catch (_) {
+        subtitle.textContent = "Mic recording permission denied.";
+        resumeMic();
+      }
+    }
+
+    function stopAudioRecording() {
+      if (!isRecordingAudio || !mediaRecorder) return;
+      try { mediaRecorder.stop(); } catch (_) {}
+    }
+
+    function resumeMic() {
+      micShouldRun = true;
+      if (!recog || isSleeping || isRecordingAudio) return;
+      setTimeout(() => { try { recog.start(); } catch (_) {} }, 350);
+    }
+
     function runInstantVoiceCommand(transcript) {
       if (/stop talking|be quiet|mute/i.test(transcript)) {
-        speechSynthesis.cancel();
-        isSpeaking = false;
+        stopSpeaking();
         return true;
       }
       if (/go to sleep|stop watching/i.test(transcript)) {
@@ -499,11 +659,11 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { subtitle.textContent = "[v8] Speech recognition not supported."; return; }
+      if (!SR) { subtitle.textContent = "[v11] Speech recognition not supported."; return; }
       recog = new SR();
       recog.continuous = true; recog.lang = "en-US";
       recog.onresult = (e) => {
-        if (isSpeaking) return;
+        if (isSpeaking || isRecordingAudio) return;
         const t = e.results[e.results.length - 1][0].transcript.trim();
         if (!t) return;
         if (runInstantVoiceCommand(t)) return;
@@ -512,7 +672,11 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         subtitle.textContent = `You: ${t}`;
         askLuna(t, true);
       };
-      recog.onend = () => setTimeout(() => { try { recog.start(); } catch (_) {} }, 500);
+      recog.onend = () => {
+        if (!micShouldRun || isRecordingAudio) return;
+        setTimeout(() => { try { recog.start(); } catch (_) {} }, 500);
+      };
+      micShouldRun = true;
       try { recog.start(); } catch (_) {}
     }
 
@@ -522,13 +686,17 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       await startCamera("user");
       startMic();
       setInterval(() => {
-        if (!isSleeping && !isSpeaking && !isBusy && Date.now() - lastVisionCheck > 45000) {
+        if (!isSleeping && !isSpeaking && !isBusy && !isRecordingAudio && Date.now() - lastVisionCheck > 45000) {
           lastVisionCheck = Date.now();
           askLuna("Look at me and give a short comment.", true);
         }
       }, 12000);
       askLuna("Short warm hi.", true);
     }
+
+    pttBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); startAudioRecording(); });
+    window.addEventListener("pointerup", stopAudioRecording);
+    window.addEventListener("pointercancel", stopAudioRecording);
 
     wakeOverlay.onclick = wakeUp;
     document.getElementById("camSwitch").onclick = async () => {
