@@ -63,7 +63,7 @@
   <div id="gear" title="API Key Settings">⚙️</div>
 
   <div id="wakeOverlay">
-    <h2>Tap anywhere to wake Luna 3D</h2>
+    <h2>Tap anywhere to wake Luna 3D (v4)</h2>
     <p>Camera, mic & live vision start automatically.</p>
   </div>
 
@@ -75,15 +75,14 @@
     </div>
   </div>
 
-  <div id="subtitle">Loading 3D model...</div>
+  <div id="subtitle">[v4] Loading 3D model...</div>
 
   <script type="module">
     import * as THREE from "three";
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-    // Change to a model ID enabled on your key if this one returns 404
-    const MODEL = "gemini-2.5-flash";
-    const MODEL_SCALE = 1.0; // Adjust up/down if she still looks too small or too close
+    const MODEL = "gemini-3.8-flash";
+    const MODEL_SCALE = 1.0;
 
     const SYSTEM = `You are Luna, a lively 3D girl on the user's desk phone. You can see them through the camera and hear them talk. Reply in 1-2 short, natural sentences.
 Start EVERY reply with a mood tag: [IDLE], [TALK], [CARE], or [DANCE].
@@ -128,7 +127,6 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       model = gltf.scene;
       scene.add(model);
 
-      // Normalize bounds, center horizontally, and place feet near y = 0
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
@@ -141,7 +139,6 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       baseY = -box.min.y * scale;
       model.position.y = baseY;
 
-      // Frame camera to fit the scaled bounding box height
       const scaledHeight = size.y * scale;
       const midY = scaledHeight * 0.55;
       camTarget.set(0, midY, 0);
@@ -159,9 +156,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       model.traverse((obj) => {
         if (obj.isMesh && obj.morphTargetDictionary) morphMeshes.push(obj);
       });
-      subtitle.textContent = "Ready! Tap to wake Luna.";
+      subtitle.textContent = "[v4] Ready! Tap to wake Luna.";
     }, undefined, () => {
-      subtitle.textContent = "Could not load girl.glb — check filename and repo root.";
+      subtitle.textContent = "[v4] Could not load girl.glb — check filename and repo root.";
     });
 
     function setMorph(patterns, value) {
@@ -276,13 +273,13 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         const data = await res.json();
         if (!res.ok) {
           const msg = data?.error?.message || `HTTP ${res.status}`;
-          subtitle.textContent = `API error: ${msg}`;
+          subtitle.textContent = `[v4] API error (${res.status}): ${msg}`;
           return;
         }
 
         const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!raw) {
-          subtitle.textContent = "Empty response from Gemini.";
+          subtitle.textContent = "[v4] Empty response from Gemini.";
           return;
         }
 
@@ -295,7 +292,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         subtitle.textContent = reply;
         if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply);
       } catch (err) {
-        subtitle.textContent = `Network error: ${err.message || err}`;
+        subtitle.textContent = `[v4] Network error: ${err.message || err}`;
       } finally {
         isBusy = false;
       }
@@ -303,7 +300,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { subtitle.textContent = "Speech recognition not supported."; return; }
+      if (!SR) { subtitle.textContent = "[v4] Speech recognition not supported."; return; }
       recog = new SR();
       recog.continuous = true; recog.lang = "en-US";
       recog.onresult = (e) => {
