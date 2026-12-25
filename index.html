@@ -8,7 +8,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0; height: 100vh; width: 100vw; overflow: hidden;
-      background: radial-gradient(circle at 50% 35%, #232a42 0%, #0d101b 100%);
+      background: radial-gradient(circle at 50% 28%, #3b1d5e 0%, #141b38 52%, #090c18 100%);
       color: #f4f7ff; font-family: system-ui, -apple-system, sans-serif;
       transition: filter 0.4s ease;
     }
@@ -23,7 +23,7 @@
     #gear {
       position: fixed; top: 14px; right: 14px; z-index: 40;
       width: 36px; height: 36px; border-radius: 50%;
-      background: rgba(255,255,255,0.1); display: grid; place-items: center; cursor: pointer;
+      background: rgba(255,255,255,0.12); display: grid; place-items: center; cursor: pointer;
     }
     #keyModal {
       position: fixed; inset: 0; background: rgba(0,0,0,0.75);
@@ -40,8 +40,8 @@
     #keyCard button { background: #ff6b9d; border: none; font-weight: 600; cursor: pointer; }
     #subtitle {
       position: fixed; bottom: 22px; left: 16px; right: 16px; max-width: 420px; margin: 0 auto;
-      text-align: center; font-size: 15px; padding: 10px 16px; border-radius: 16px;
-      background: rgba(15,19,34,0.75); border: 1px solid rgba(255,255,255,0.08);
+      text-align: center; font-size: 14px; padding: 10px 16px; border-radius: 16px;
+      background: rgba(15,19,34,0.82); border: 1px solid rgba(255,140,200,0.25);
       backdrop-filter: blur(6px);
     }
     video {
@@ -63,7 +63,7 @@
   <div id="gear" title="API Key Settings">⚙️</div>
 
   <div id="wakeOverlay">
-    <h2>Tap anywhere to wake Luna 3D (v4)</h2>
+    <h2>Tap anywhere to wake Luna 3D (v5)</h2>
     <p>Camera, mic & live vision start automatically.</p>
   </div>
 
@@ -75,13 +75,18 @@
     </div>
   </div>
 
-  <div id="subtitle">[v4] Loading 3D model...</div>
+  <div id="subtitle">[v5] Loading 3D model...</div>
 
   <script type="module">
     import * as THREE from "three";
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-    const MODEL = "gemini-3.5-flash";
+    const MODELS = [
+      "gemini-3.5-flash-lite",
+      "gemini-3.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.0-flash"
+    ];
     const MODEL_SCALE = 1.0;
 
     const SYSTEM = `You are Luna, a lively 3D girl on the user's desk phone. You can see them through the camera and hear them talk. Reply in 1-2 short, natural sentences.
@@ -98,6 +103,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
     document.body.prepend(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -106,9 +114,15 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     camera.position.set(0, 1.35, 3.8);
     camera.lookAt(camTarget);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 2.0);
-    dirLight.position.set(2, 3, 2);
-    scene.add(dirLight, new THREE.AmbientLight(0xdbeafe, 1.1));
+    // Colorful studio + rim lighting
+    const hemiLight = new THREE.HemisphereLight(0xff9ce3, 0x22d3ee, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.2);
+    keyLight.position.set(2.2, 3.5, 2.8);
+    const pinkRim = new THREE.PointLight(0xff4fa3, 4.5, 10);
+    pinkRim.position.set(-2.2, 1.8, -1.5);
+    const cyanFill = new THREE.PointLight(0x38bdf8, 3.5, 10);
+    cyanFill.position.set(2.0, 1.2, -1.2);
+    scene.add(hemiLight, keyLight, pinkRim, cyanFill);
 
     window.addEventListener("resize", () => {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -123,9 +137,51 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     let facingMode = "user", camStream = null, recog = null, lastVisionCheck = 0;
     let history = [];
 
+    function enhanceMaterials(root) {
+      const fallbackPalette = [0xff85b3, 0x7dd3fc, 0xfde68a, 0xc4b5fd];
+      let idx = 0;
+
+      root.traverse((obj) => {
+        if (!obj.isMesh) return;
+        if (obj.morphTargetDictionary) morphMeshes.push(obj);
+
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
+
+          // Clean up dithered/speckled alpha artifacts on limbs/dress
+          if (mat.alphaTest > 0 || (mat.transparent && mat.opacity > 0.85)) {
+            mat.alphaTest = 0;
+            mat.transparent = false;
+            mat.opacity = 1;
+            mat.depthWrite = true;
+          }
+
+          // Give untextured/grey meshes a soft anime color accent
+          if (!mat.map && mat.color) {
+            const lum = mat.color.getHSL({ h: 0, s: 0, l: 0 }).l;
+            if (lum > 0.55) {
+              const tint = new THREE.Color(fallbackPalette[idx % fallbackPalette.length]);
+              mat.color.lerp(tint, 0.45);
+              idx++;
+            }
+          }
+
+          if ("roughness" in mat) mat.roughness = Math.min(mat.roughness ?? 0.7, 0.65);
+          if ("emissive" in mat && mat.emissive) {
+            mat.emissive.setHex(0x1b1030);
+            mat.emissiveIntensity = 0.22;
+          }
+          mat.needsUpdate = true;
+        }
+      });
+    }
+
     new GLTFLoader().load("./girl.glb", (gltf) => {
       model = gltf.scene;
       scene.add(model);
+      enhanceMaterials(model);
 
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
@@ -152,13 +208,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         mixer = new THREE.AnimationMixer(model);
         mixer.clipAction(clips[0]).play();
       }
-
-      model.traverse((obj) => {
-        if (obj.isMesh && obj.morphTargetDictionary) morphMeshes.push(obj);
-      });
-      subtitle.textContent = "[v4] Ready! Tap to wake Luna.";
+      subtitle.textContent = "[v5] Ready! Tap to wake Luna.";
     }, undefined, () => {
-      subtitle.textContent = "[v4] Could not load girl.glb — check filename and repo root.";
+      subtitle.textContent = "[v5] Could not load girl.glb — check filename and repo root.";
     });
 
     function setMorph(patterns, value) {
@@ -177,6 +229,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       requestAnimationFrame(animate);
       const dt = clock.getDelta();
       const t = clock.elapsedTime;
+
+      // Gentle animated rim color shift
+      pinkRim.color.setHSL((0.92 + Math.sin(t * 0.4) * 0.08 + 1) % 1, 0.9, 0.62);
 
       if (model) {
         if (mixer) mixer.update(dt);
@@ -244,6 +299,22 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       if (tm) setTimeout(() => speak("Hey, your timer is up!"), Math.min(+tm[1], 86400) * 1000);
     }
 
+    async function callGeminiModel(modelName, key, contents) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: SYSTEM }] },
+            contents
+          })
+        }
+      );
+      const data = await res.json();
+      return { ok: res.ok, status: res.status, data };
+    }
+
     async function askLuna(userText, includeImage = false) {
       const key = (localStorage.getItem("gemini_key") || "").trim();
       if (!key) { keyModal.style.display = "flex"; return; }
@@ -258,28 +329,23 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
       try {
         const payloadContents = [...history.slice(-6), userTurn];
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-            body: JSON.stringify({
-              system_instruction: { parts: [{ text: SYSTEM }] },
-              contents: payloadContents
-            })
-          }
-        );
+        let lastErr = "";
+        let raw = "";
 
-        const data = await res.json();
-        if (!res.ok) {
-          const msg = data?.error?.message || `HTTP ${res.status}`;
-          subtitle.textContent = `[v4] API error (${res.status}): ${msg}`;
-          return;
+        for (const modelName of MODELS) {
+          const { ok, status, data } = await callGeminiModel(modelName, key, payloadContents);
+          if (!ok) {
+            lastErr = `${modelName} (${status}): ${data?.error?.message || "request failed"}`;
+            if (status === 401 || status === 403 || status === 429) break;
+            continue;
+          }
+          raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          if (raw) break;
+          lastErr = `${modelName}: empty response`;
         }
 
-        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!raw) {
-          subtitle.textContent = "[v4] Empty response from Gemini.";
+          subtitle.textContent = `[v5] API error: ${lastErr || "no model responded"}`;
           return;
         }
 
@@ -292,7 +358,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         subtitle.textContent = reply;
         if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply);
       } catch (err) {
-        subtitle.textContent = `[v4] Network error: ${err.message || err}`;
+        subtitle.textContent = `[v5] Network error: ${err.message || err}`;
       } finally {
         isBusy = false;
       }
@@ -300,7 +366,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { subtitle.textContent = "[v4] Speech recognition not supported."; return; }
+      if (!SR) { subtitle.textContent = "[v5] Speech recognition not supported."; return; }
       recog = new SR();
       recog.continuous = true; recog.lang = "en-US";
       recog.onresult = (e) => {
