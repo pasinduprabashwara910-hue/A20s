@@ -91,3 +91,257 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
     const subtitle = document.getElementById("subtitle");
     const wakeOverlay = document.getElementById("wakeOverlay");
+    const keyModal = document.getElementById("keyModal");
+    const keyInput = document.getElementById("apiKey");
+    const camVideo = document.getElementById("cam");
+    keyInput.value = localStorage.getItem("gemini_key") || "";
+
+    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.prepend(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 100);
+    const camTarget = new THREE.Vector3(0, 1.15, 0);
+    camera.position.set(0, 1.35, 3.8);
+    camera.lookAt(camTarget);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    dirLight.position.set(2, 3, 2);
+    scene.add(dirLight, new THREE.AmbientLight(0xdbeafe, 1.1));
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      camera.lookAt(camTarget);
+    });
+
+    let model = null, mixer = null, clips = [], morphMeshes = [];
+    let baseY = 0;
+    let mood = "IDLE", isSpeaking = false, isBusy = false, isSleeping = false;
+    let facingMode = "user", camStream = null, recog = null, lastVisionCheck = 0;
+    let history = [];
+
+    new GLTFLoader().load("./girl.glb", (gltf) => {
+      model = gltf.scene;
+      scene.add(model);
+
+      // Normalize bounds, center horizontally, and place feet near y = 0
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const scale = (1.85 / maxDim) * MODEL_SCALE;
+
+      model.scale.setScalar(scale);
+      model.position.x = -center.x * scale;
+      model.position.z = -center.z * scale;
+      baseY = -box.min.y * scale;
+      model.position.y = baseY;
+
+      // Frame camera to fit the scaled bounding box height
+      const scaledHeight = size.y * scale;
+      const midY = scaledHeight * 0.55;
+      camTarget.set(0, midY, 0);
+      const fovRad = THREE.MathUtils.degToRad(camera.fov);
+      const dist = Math.max((scaledHeight * 0.68) / Math.tan(fovRad / 2), 2.4);
+      camera.position.set(0, midY + 0.15, dist);
+      camera.lookAt(camTarget);
+
+      clips = gltf.animations || [];
+      if (clips.length) {
+        mixer = new THREE.AnimationMixer(model);
+        mixer.clipAction(clips[0]).play();
+      }
+
+      model.traverse((obj) => {
+        if (obj.isMesh && obj.morphTargetDictionary) morphMeshes.push(obj);
+      });
+      subtitle.textContent = "Ready! Tap to wake Luna.";
+    }, undefined, () => {
+      subtitle.textContent = "Could not load girl.glb — check filename and repo root.";
+    });
+
+    function setMorph(patterns, value) {
+      for (const mesh of morphMeshes) {
+        const dict = mesh.morphTargetDictionary;
+        for (const [name, idx] of Object.entries(dict)) {
+          if (patterns.some((p) => p.test(name))) {
+            mesh.morphTargetInfluences[idx] = value;
+          }
+        }
+      }
+    }
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = clock.getDelta();
+      const t = clock.elapsedTime;
+
+      if (model) {
+        if (mixer) mixer.update(dt);
+
+        const mouth = isSpeaking ? (0.4 + Math.abs(Math.sin(t * 14)) * 0.6) : 0;
+        setMorph([/mouth/i, /jaw/i, /viseme_aa/i, /\baa\b/i], mouth);
+
+        const blink = isSleeping ? 1 : (Math.sin(t * 0.9) > 0.985 ? 1 : 0);
+        setMorph([/blink/i, /eye.*close/i, /eyes_closed/i], blink);
+
+        if (!clips.length) {
+          model.position.y = baseY + (isSleeping ? -0.15 : (mood === "DANCE" ? Math.abs(Math.sin(t * 7)) * 0.12 : Math.sin(t * 2) * 0.02));
+          model.rotation.z = mood === "DANCE" ? Math.sin(t * 7) * 0.12 : 0;
+        }
+      }
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    function speak(text) {
+      if (!("speechSynthesis" in window) || !text) return;
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      const voices = speechSynthesis.getVoices();
+      const female = voices.find(v => /female|samantha|victoria|karen|zira|google.*en/i.test(v.name));
+      if (female) u.voice = female;
+      u.pitch = 1.25;
+      u.onstart = () => { isSpeaking = true; };
+      u.onend = () => {
+        isSpeaking = false;
+        if (mood === "DANCE") setTimeout(() => { mood = "IDLE"; }, 4000);
+      };
+      speechSynthesis.speak(u);
+    }
+
+    async function startCamera(mode = facingMode) {
+      facingMode = mode;
+      if (camStream) camStream.getTracks().forEach(trk => trk.stop());
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facingMode } },
+          audio: false
+        });
+        camVideo.srcObject = camStream;
+        camVideo.style.transform = facingMode === "user" ? "scaleX(-1)" : "none";
+      } catch (_) {}
+    }
+
+    function captureFrameBase64() {
+      if (!camStream || camVideo.readyState < 2) return null;
+      const c = document.createElement("canvas");
+      c.width = 192; c.height = 144;
+      c.getContext("2d").drawImage(camVideo, 0, 0, 192, 144);
+      return c.toDataURL("image/jpeg", 0.5).split(",")[1];
+    }
+
+    function runActions(raw) {
+      if (/\[CAM_BACK\]/.test(raw)) startCamera("environment");
+      if (/\[CAM_FRONT\]/.test(raw)) startCamera("user");
+      if (/\[DIM_ON\]/.test(raw)) document.body.classList.add("dimmed");
+      if (/\[DIM_OFF\]/.test(raw)) document.body.classList.remove("dimmed");
+      if (/\[SLEEP\]/.test(raw)) isSleeping = true;
+      if (/\[WAKE\]/.test(raw)) { isSleeping = false; lastVisionCheck = Date.now(); }
+      const tm = raw.match(/\[TIMER:(\d+)\]/);
+      if (tm) setTimeout(() => speak("Hey, your timer is up!"), Math.min(+tm[1], 86400) * 1000);
+    }
+
+    async function askLuna(userText, includeImage = false) {
+      const key = (localStorage.getItem("gemini_key") || "").trim();
+      if (!key) { keyModal.style.display = "flex"; return; }
+      if (isBusy) return;
+      isBusy = true;
+
+      const userTurn = { role: "user", parts: [{ text: userText }] };
+      if (includeImage && !isSleeping) {
+        const b64 = captureFrameBase64();
+        if (b64) userTurn.parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
+      }
+
+      try {
+        const payloadContents = [...history.slice(-6), userTurn];
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+            body: JSON.stringify({
+              system_instruction: { parts: [{ text: SYSTEM }] },
+              contents: payloadContents
+            })
+          }
+        );
+
+        const data = await res.json();
+        if (!res.ok) {
+          const msg = data?.error?.message || `HTTP ${res.status}`;
+          subtitle.textContent = `API error: ${msg}`;
+          return;
+        }
+
+        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!raw) {
+          subtitle.textContent = "Empty response from Gemini.";
+          return;
+        }
+
+        history.push(userTurn, { role: "model", parts: [{ text: raw }] });
+        runActions(raw);
+
+        const m = raw.match(/\[(IDLE|TALK|CARE|DANCE)\]/);
+        mood = m ? m[1] : "TALK";
+        const reply = raw.replace(/\[[^\]]+\]\s*/g, " ").trim();
+        subtitle.textContent = reply;
+        if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply);
+      } catch (err) {
+        subtitle.textContent = `Network error: ${err.message || err}`;
+      } finally {
+        isBusy = false;
+      }
+    }
+
+    function startMic() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { subtitle.textContent = "Speech recognition not supported."; return; }
+      recog = new SR();
+      recog.continuous = true; recog.lang = "en-US";
+      recog.onresult = (e) => {
+        if (isSpeaking) return;
+        const t = e.results[e.results.length - 1][0].transcript.trim();
+        if (!t) return;
+        if (/stop talking|be quiet|mute/i.test(t)) { speechSynthesis.cancel(); isSpeaking = false; return; }
+        if (/go to sleep|stop watching/i.test(t)) { isSleeping = true; subtitle.textContent = "Sleeping..."; return; }
+        if (/wake up/i.test(t)) { isSleeping = false; lastVisionCheck = Date.now(); askLuna("I'm awake!", false); return; }
+        if (isSleeping) return;
+        lastVisionCheck = Date.now();
+        subtitle.textContent = `You: ${t}`;
+        askLuna(t, true);
+      };
+      recog.onend = () => setTimeout(() => { try { recog.start(); } catch (_) {} }, 500);
+      try { recog.start(); } catch (_) {}
+    }
+
+    async function wakeUp() {
+      wakeOverlay.style.display = "none";
+      if (!localStorage.getItem("gemini_key")) { keyModal.style.display = "flex"; return; }
+      await startCamera("user");
+      startMic();
+      setInterval(() => {
+        if (!isSleeping && !isSpeaking && !isBusy && Date.now() - lastVisionCheck > 45000) {
+          lastVisionCheck = Date.now();
+          askLuna("Look at me and give a short comment.", true);
+        }
+      }, 12000);
+      askLuna("Short warm hi.", true);
+    }
+
+    wakeOverlay.onclick = wakeUp;
+    document.getElementById("gear").onclick = () => { keyModal.style.display = "flex"; };
+    document.getElementById("saveKey").onclick = () => {
+      const v = keyInput.value.trim();
+      if (v) { localStorage.setItem("gemini_key", v); keyModal.style.display = "none"; wakeUp(); }
+    };
+  </script>
+</body>
+</html>
