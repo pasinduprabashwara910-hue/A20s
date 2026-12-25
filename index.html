@@ -20,10 +20,14 @@
     }
     #wakeOverlay h2 { margin: 0 0 8px; }
     #wakeOverlay p { margin: 0; opacity: 0.78; font-size: 14px; }
-    #gear {
+    #topControls {
       position: fixed; top: 14px; right: 14px; z-index: 40;
+      display: flex; gap: 8px;
+    }
+    .iconBtn {
       width: 36px; height: 36px; border-radius: 50%;
-      background: rgba(255,255,255,0.12); display: grid; place-items: center; cursor: pointer;
+      background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.16);
+      color: #fff; font-size: 16px; display: grid; place-items: center; cursor: pointer;
     }
     #keyModal {
       position: fixed; inset: 0; background: rgba(0,0,0,0.75);
@@ -60,10 +64,13 @@
 </head>
 <body>
   <video id="cam" autoplay playsinline muted></video>
-  <div id="gear" title="API Key Settings">⚙️</div>
+  <div id="topControls">
+    <button id="camSwitch" class="iconBtn" type="button" title="Switch Camera">🔄</button>
+    <button id="gear" class="iconBtn" type="button" title="API Key Settings">⚙️</button>
+  </div>
 
   <div id="wakeOverlay">
-    <h2>Tap anywhere to wake Luna 3D (v7)</h2>
+    <h2>Tap anywhere to wake Luna 3D (v8)</h2>
     <p>Camera, mic & live vision start automatically.</p>
   </div>
 
@@ -75,7 +82,7 @@
     </div>
   </div>
 
-  <div id="subtitle">[v7] Loading 3D model...</div>
+  <div id="subtitle">[v8] Loading 3D model...</div>
 
   <script type="module">
     import * as THREE from "three";
@@ -88,7 +95,7 @@
       "gemini-2.0-flash"
     ];
     const MODEL_SCALE = 1.0;
-    const MODEL_YAW = Math.PI / 2; // Flip to -Math.PI / 2 or Math.PI if needed
+    const MODEL_YAW = -Math.PI / 2; // Opposite of Math.PI / 2 for front view
 
     const SYSTEM = `You are Luna, a lively 3D girl on the user's desk phone. You can see them through the camera and hear them talk. Reply in 1-2 short, natural sentences.
 Start EVERY reply with a mood tag: [IDLE], [TALK], [CARE], or [DANCE].
@@ -248,9 +255,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         mixer = new THREE.AnimationMixer(model);
         playMoodClip("idle");
       }
-      subtitle.textContent = "[v7] Ready! Tap to wake Luna.";
+      subtitle.textContent = "[v8] Ready! Tap to wake Luna.";
     }, undefined, () => {
-      subtitle.textContent = "[v7] Could not load girl.glb — check filename and repo root.";
+      subtitle.textContent = "[v8] Could not load girl.glb — check filename and repo root.";
     });
 
     function setMorph(patterns, value) {
@@ -440,7 +447,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         }
 
         if (!raw) {
-          subtitle.textContent = `[v7] API error: ${lastErr || "no model responded"}`;
+          subtitle.textContent = `[v8] API error: ${lastErr || "no model responded"}`;
           return;
         }
 
@@ -453,7 +460,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         subtitle.textContent = reply;
         if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply);
       } catch (err) {
-        subtitle.textContent = `[v7] Network error: ${err.message || err}`;
+        subtitle.textContent = `[v8] Network error: ${err.message || err}`;
       } finally {
         isBusy = false;
       }
@@ -492,7 +499,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { subtitle.textContent = "[v7] Speech recognition not supported."; return; }
+      if (!SR) { subtitle.textContent = "[v8] Speech recognition not supported."; return; }
       recog = new SR();
       recog.continuous = true; recog.lang = "en-US";
       recog.onresult = (e) => {
@@ -524,6 +531,11 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     }
 
     wakeOverlay.onclick = wakeUp;
+    document.getElementById("camSwitch").onclick = async () => {
+      const nextMode = facingMode === "user" ? "environment" : "user";
+      await startCamera(nextMode);
+      subtitle.textContent = nextMode === "environment" ? "Switched to back camera." : "Switched to front camera.";
+    };
     document.getElementById("gear").onclick = () => { keyModal.style.display = "flex"; };
     document.getElementById("saveKey").onclick = () => {
       const v = keyInput.value.trim();
