@@ -63,7 +63,7 @@
   <div id="gear" title="API Key Settings">⚙️</div>
 
   <div id="wakeOverlay">
-    <h2>Tap anywhere to wake Luna 3D (v5)</h2>
+    <h2>Tap anywhere to wake Luna 3D (v7)</h2>
     <p>Camera, mic & live vision start automatically.</p>
   </div>
 
@@ -75,7 +75,7 @@
     </div>
   </div>
 
-  <div id="subtitle">[v5] Loading 3D model...</div>
+  <div id="subtitle">[v7] Loading 3D model...</div>
 
   <script type="module">
     import * as THREE from "three";
@@ -88,10 +88,11 @@
       "gemini-2.0-flash"
     ];
     const MODEL_SCALE = 1.0;
+    const MODEL_YAW = Math.PI / 2; // Flip to -Math.PI / 2 or Math.PI if needed
 
     const SYSTEM = `You are Luna, a lively 3D girl on the user's desk phone. You can see them through the camera and hear them talk. Reply in 1-2 short, natural sentences.
 Start EVERY reply with a mood tag: [IDLE], [TALK], [CARE], or [DANCE].
-Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF], [TIMER:seconds].`;
+Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF], [TIMER:seconds], [WAVE], [NOD], [SPIN].`;
 
     const subtitle = document.getElementById("subtitle");
     const wakeOverlay = document.getElementById("wakeOverlay");
@@ -114,7 +115,6 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     camera.position.set(0, 1.35, 3.8);
     camera.lookAt(camTarget);
 
-    // Colorful studio + rim lighting
     const hemiLight = new THREE.HemisphereLight(0xff9ce3, 0x22d3ee, 1.35);
     const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.2);
     keyLight.position.set(2.2, 3.5, 2.8);
@@ -132,10 +132,24 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     });
 
     let model = null, mixer = null, clips = [], morphMeshes = [];
+    const actions = {};
+    let activeAction = null;
+    let bones = { head: null, neck: null, lArm: null, rArm: null, spine: null };
     let baseY = 0;
     let mood = "IDLE", isSpeaking = false, isBusy = false, isSleeping = false;
+    let gesture = null, gestureStart = 0, spinRemaining = 0, spinOffset = 0;
     let facingMode = "user", camStream = null, recog = null, lastVisionCheck = 0;
     let history = [];
+
+    function findBone(root, patterns) {
+      let found = null;
+      root.traverse((obj) => {
+        if (found) return;
+        const name = (obj.name || "").toLowerCase();
+        if (patterns.some((p) => p.test(name))) found = obj;
+      });
+      return found;
+    }
 
     function enhanceMaterials(root) {
       const fallbackPalette = [0xff85b3, 0x7dd3fc, 0xfde68a, 0xc4b5fd];
@@ -150,7 +164,6 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
           if (!mat) continue;
           if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
 
-          // Clean up dithered/speckled alpha artifacts on limbs/dress
           if (mat.alphaTest > 0 || (mat.transparent && mat.opacity > 0.85)) {
             mat.alphaTest = 0;
             mat.transparent = false;
@@ -158,7 +171,6 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
             mat.depthWrite = true;
           }
 
-          // Give untextured/grey meshes a soft anime color accent
           if (!mat.map && mat.color) {
             const lum = mat.color.getHSL({ h: 0, s: 0, l: 0 }).l;
             if (lum > 0.55) {
@@ -178,10 +190,37 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       });
     }
 
+    function playMoodClip(name) {
+      if (!mixer || !clips.length) return;
+      const match = clips.find((c) => new RegExp(name, "i").test(c.name)) || clips[0];
+      const next = actions[match.name] || (actions[match.name] = mixer.clipAction(match));
+      if (next === activeAction) return;
+      next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+      if (activeAction) activeAction.crossFadeTo(next, 0.25, false);
+      activeAction = next;
+    }
+
+    function triggerGesture(name) {
+      if (name === "SPIN") {
+        spinRemaining = Math.PI * 2;
+        return;
+      }
+      gesture = name;
+      gestureStart = clock.elapsedTime;
+    }
+
     new GLTFLoader().load("./girl.glb", (gltf) => {
       model = gltf.scene;
       scene.add(model);
       enhanceMaterials(model);
+
+      bones = {
+        head: findBone(model, [/head/]),
+        neck: findBone(model, [/neck/]),
+        lArm: findBone(model, [/left.*arm/, /arm.*l\b/, /shoulder.*l/]),
+        rArm: findBone(model, [/right.*arm/, /arm.*r\b/, /shoulder.*r/]),
+        spine: findBone(model, [/spine/, /chest/, /torso/])
+      };
 
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
@@ -194,6 +233,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       model.position.z = -center.z * scale;
       baseY = -box.min.y * scale;
       model.position.y = baseY;
+      model.rotation.y = MODEL_YAW;
 
       const scaledHeight = size.y * scale;
       const midY = scaledHeight * 0.55;
@@ -206,11 +246,11 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       clips = gltf.animations || [];
       if (clips.length) {
         mixer = new THREE.AnimationMixer(model);
-        mixer.clipAction(clips[0]).play();
+        playMoodClip("idle");
       }
-      subtitle.textContent = "[v5] Ready! Tap to wake Luna.";
+      subtitle.textContent = "[v7] Ready! Tap to wake Luna.";
     }, undefined, () => {
-      subtitle.textContent = "[v5] Could not load girl.glb — check filename and repo root.";
+      subtitle.textContent = "[v7] Could not load girl.glb — check filename and repo root.";
     });
 
     function setMorph(patterns, value) {
@@ -230,11 +270,14 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       const dt = clock.getDelta();
       const t = clock.elapsedTime;
 
-      // Gentle animated rim color shift
       pinkRim.color.setHSL((0.92 + Math.sin(t * 0.4) * 0.08 + 1) % 1, 0.9, 0.62);
 
       if (model) {
-        if (mixer) mixer.update(dt);
+        if (mixer) {
+          mixer.update(dt);
+          const targetClip = isSleeping ? "sleep" : mood === "DANCE" ? "dance" : isSpeaking ? "talk" : "idle";
+          playMoodClip(targetClip);
+        }
 
         const mouth = isSpeaking ? (0.4 + Math.abs(Math.sin(t * 14)) * 0.6) : 0;
         setMorph([/mouth/i, /jaw/i, /viseme_aa/i, /\baa\b/i], mouth);
@@ -242,9 +285,58 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         const blink = isSleeping ? 1 : (Math.sin(t * 0.9) > 0.985 ? 1 : 0);
         setMorph([/blink/i, /eye.*close/i, /eyes_closed/i], blink);
 
+        if (gesture && t - gestureStart > 1.4) gesture = null;
+
+        let spinDelta = 0;
+        if (spinRemaining > 0) {
+          spinDelta = Math.min(spinRemaining, dt * 6.5);
+          spinRemaining -= spinDelta;
+          spinOffset += spinDelta;
+        }
+
+        const danceY = mood === "DANCE" ? Math.abs(Math.sin(t * 7)) * 0.12 : Math.sin(t * 2) * 0.02;
+        const sleepOffset = isSleeping ? -0.15 : 0;
         if (!clips.length) {
-          model.position.y = baseY + (isSleeping ? -0.15 : (mood === "DANCE" ? Math.abs(Math.sin(t * 7)) * 0.12 : Math.sin(t * 2) * 0.02));
+          model.position.y = baseY + sleepOffset + danceY;
           model.rotation.z = mood === "DANCE" ? Math.sin(t * 7) * 0.12 : 0;
+        }
+
+        const baseYaw = MODEL_YAW + spinOffset;
+        if (spinDelta > 0) {
+          model.rotation.y = baseYaw;
+        } else if (mood === "DANCE") {
+          model.rotation.y = baseYaw + Math.sin(t * 3.5) * 0.35;
+        } else {
+          model.rotation.y = THREE.MathUtils.lerp(model.rotation.y, baseYaw, 0.08);
+        }
+
+        if (bones.head) {
+          const nod = gesture === "NOD" ? Math.sin((t - gestureStart) * 12) * 0.25 : 0;
+          const talkBob = isSpeaking ? Math.sin(t * 11) * 0.08 : 0;
+          bones.head.rotation.x = (isSleeping ? 0.25 : 0) + talkBob + nod;
+          bones.head.rotation.z = mood === "CARE" ? Math.sin(t * 2) * 0.12 : 0;
+        }
+
+        if (bones.spine) {
+          bones.spine.rotation.z = mood === "DANCE" ? Math.sin(t * 7) * 0.08 : 0;
+        }
+
+        if (bones.rArm && gesture === "WAVE") {
+          bones.rArm.rotation.z = -1.35 + Math.sin((t - gestureStart) * 14) * 0.35;
+        } else if (bones.rArm) {
+          bones.rArm.rotation.z = THREE.MathUtils.lerp(
+            bones.rArm.rotation.z,
+            mood === "DANCE" ? -0.6 - Math.sin(t * 7) * 0.35 : 0,
+            0.12
+          );
+        }
+
+        if (bones.lArm) {
+          bones.lArm.rotation.z = THREE.MathUtils.lerp(
+            bones.lArm.rotation.z,
+            mood === "DANCE" ? 0.6 + Math.sin(t * 7) * 0.35 : 0,
+            0.12
+          );
         }
       }
       renderer.render(scene, camera);
@@ -295,6 +387,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       if (/\[DIM_OFF\]/.test(raw)) document.body.classList.remove("dimmed");
       if (/\[SLEEP\]/.test(raw)) isSleeping = true;
       if (/\[WAKE\]/.test(raw)) { isSleeping = false; lastVisionCheck = Date.now(); }
+      if (/\[WAVE\]/.test(raw)) triggerGesture("WAVE");
+      if (/\[NOD\]/.test(raw)) triggerGesture("NOD");
+      if (/\[SPIN\]/.test(raw)) triggerGesture("SPIN");
       const tm = raw.match(/\[TIMER:(\d+)\]/);
       if (tm) setTimeout(() => speak("Hey, your timer is up!"), Math.min(+tm[1], 86400) * 1000);
     }
@@ -345,7 +440,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         }
 
         if (!raw) {
-          subtitle.textContent = `[v5] API error: ${lastErr || "no model responded"}`;
+          subtitle.textContent = `[v7] API error: ${lastErr || "no model responded"}`;
           return;
         }
 
@@ -358,24 +453,53 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         subtitle.textContent = reply;
         if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply);
       } catch (err) {
-        subtitle.textContent = `[v5] Network error: ${err.message || err}`;
+        subtitle.textContent = `[v7] Network error: ${err.message || err}`;
       } finally {
         isBusy = false;
       }
     }
 
+    function runInstantVoiceCommand(transcript) {
+      if (/stop talking|be quiet|mute/i.test(transcript)) {
+        speechSynthesis.cancel();
+        isSpeaking = false;
+        return true;
+      }
+      if (/go to sleep|stop watching/i.test(transcript)) {
+        isSleeping = true;
+        subtitle.textContent = "Sleeping...";
+        return true;
+      }
+      if (/wake up/i.test(transcript)) {
+        isSleeping = false;
+        lastVisionCheck = Date.now();
+        triggerGesture("NOD");
+        askLuna("I'm awake!", false);
+        return true;
+      }
+      if (/\bdance\b/i.test(transcript)) {
+        mood = "DANCE";
+        subtitle.textContent = "Dancing!";
+      } else if (/\bwave\b/i.test(transcript)) {
+        triggerGesture("WAVE");
+      } else if (/\bnod\b|\byes\b/i.test(transcript)) {
+        triggerGesture("NOD");
+      } else if (/\bspin\b|\bturn around\b/i.test(transcript)) {
+        triggerGesture("SPIN");
+      }
+      return false;
+    }
+
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { subtitle.textContent = "[v5] Speech recognition not supported."; return; }
+      if (!SR) { subtitle.textContent = "[v7] Speech recognition not supported."; return; }
       recog = new SR();
       recog.continuous = true; recog.lang = "en-US";
       recog.onresult = (e) => {
         if (isSpeaking) return;
         const t = e.results[e.results.length - 1][0].transcript.trim();
         if (!t) return;
-        if (/stop talking|be quiet|mute/i.test(t)) { speechSynthesis.cancel(); isSpeaking = false; return; }
-        if (/go to sleep|stop watching/i.test(t)) { isSleeping = true; subtitle.textContent = "Sleeping..."; return; }
-        if (/wake up/i.test(t)) { isSleeping = false; lastVisionCheck = Date.now(); askLuna("I'm awake!", false); return; }
+        if (runInstantVoiceCommand(t)) return;
         if (isSleeping) return;
         lastVisionCheck = Date.now();
         subtitle.textContent = `You: ${t}`;
