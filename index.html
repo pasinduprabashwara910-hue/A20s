@@ -33,6 +33,9 @@
     .iconBtn.recording {
       background: #ff3b7f; border-color: #ffd1e1; transform: scale(1.08);
     }
+    .iconBtn.off {
+      opacity: 0.5; background: rgba(255,60,90,0.22); border-color: rgba(255,120,140,0.45);
+    }
     #keyModal {
       position: fixed; inset: 0; background: rgba(0,0,0,0.75);
       display: none; align-items: center; justify-content: center; z-index: 60; padding: 20px;
@@ -57,6 +60,7 @@
       position: fixed; top: 14px; left: 14px; width: 64px; height: 86px;
       object-fit: cover; border-radius: 10px; opacity: 0.4; transform: scaleX(-1); z-index: 30;
     }
+    video.hidden { display: none; }
   </style>
   <script type="importmap">
     {
@@ -71,12 +75,13 @@
   <video id="cam" autoplay playsinline muted></video>
   <div id="topControls">
     <button id="pttBtn" class="iconBtn" type="button" title="Hold to talk (any language)">🎙️</button>
+    <button id="camToggle" class="iconBtn" type="button" title="Toggle Camera On/Off">📷</button>
     <button id="camSwitch" class="iconBtn" type="button" title="Switch Camera">🔄</button>
     <button id="gear" class="iconBtn" type="button" title="API Key Settings">⚙️</button>
   </div>
 
   <div id="wakeOverlay">
-    <h2>Tap anywhere to wake Luna 3D (v11)</h2>
+    <h2>Tap anywhere to wake Luna 3D (v12)</h2>
     <p>Camera, mic & live vision start automatically. Hold 🎙️ for any language.</p>
   </div>
 
@@ -88,7 +93,7 @@
     </div>
   </div>
 
-  <div id="subtitle">[v11] Loading 3D model...</div>
+  <div id="subtitle">[v12] Loading 3D model...</div>
 
   <script type="module">
     import * as THREE from "three";
@@ -118,6 +123,8 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     const keyInput = document.getElementById("apiKey");
     const camVideo = document.getElementById("cam");
     const pttBtn = document.getElementById("pttBtn");
+    const camToggleBtn = document.getElementById("camToggle");
+    const camSwitchBtn = document.getElementById("camSwitch");
     keyInput.value = localStorage.getItem("gemini_key") || "";
 
     const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
@@ -157,7 +164,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     let baseY = 0;
     let mood = "IDLE", isSpeaking = false, isBusy = false, isSleeping = false, isRecordingAudio = false;
     let gesture = null, gestureStart = 0, spinRemaining = 0, spinOffset = 0;
-    let facingMode = "user", camStream = null, audioStream = null, mediaRecorder = null, audioChunks = [];
+    let facingMode = "user", cameraEnabled = true, camStream = null, audioStream = null, mediaRecorder = null, audioChunks = [];
     let recog = null, micShouldRun = false, lastVisionCheck = 0;
     let history = [], speechToken = 0;
 
@@ -284,9 +291,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         mixer = new THREE.AnimationMixer(model);
         playMoodClip("idle");
       }
-      subtitle.textContent = "[v11] Ready! Tap to wake Luna.";
+      subtitle.textContent = "[v12] Ready! Tap to wake Luna.";
     }, undefined, () => {
-      subtitle.textContent = "[v11] Could not load girl.glb — check filename and repo root.";
+      subtitle.textContent = "[v12] Could not load girl.glb — check filename and repo root.";
     });
 
     function setMorph(patterns, value) {
@@ -397,6 +404,17 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       return null;
     }
 
+    function safeStartRecog() {
+      if (!recog || !micShouldRun || isSleeping || isRecordingAudio || isSpeaking) return;
+      try { recog.start(); } catch (_) {}
+    }
+
+    function resumeMic() {
+      micShouldRun = true;
+      if (isSleeping || isRecordingAudio || isSpeaking || isBusy) return;
+      setTimeout(safeStartRecog, 600);
+    }
+
     function stopSpeaking() {
       speechToken++;
       if ("speechSynthesis" in window) speechSynthesis.cancel();
@@ -422,6 +440,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
           if (token === speechToken) {
             isSpeaking = false;
             if (mood === "DANCE") setTimeout(() => { mood = "IDLE"; }, 4000);
+            resumeMic();
           }
           return;
         }
@@ -437,9 +456,27 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       nextUtterance();
     }
 
+    function syncCameraUi() {
+      camToggleBtn.classList.toggle("off", !cameraEnabled);
+      camToggleBtn.title = cameraEnabled ? "Turn Camera Off" : "Turn Camera On";
+      camSwitchBtn.disabled = !cameraEnabled;
+      camSwitchBtn.style.opacity = cameraEnabled ? "1" : "0.4";
+      camVideo.classList.toggle("hidden", !cameraEnabled);
+    }
+
+    function stopCameraStream() {
+      if (camStream) {
+        camStream.getTracks().forEach((trk) => trk.stop());
+        camStream = null;
+      }
+      camVideo.srcObject = null;
+    }
+
     async function startCamera(mode = facingMode) {
       facingMode = mode;
-      if (camStream) camStream.getTracks().forEach((trk) => trk.stop());
+      cameraEnabled = true;
+      stopCameraStream();
+      syncCameraUi();
       try {
         camStream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: facingMode } },
@@ -450,8 +487,20 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       } catch (_) {}
     }
 
+    function setCameraEnabled(enabled) {
+      if (!enabled) {
+        cameraEnabled = false;
+        stopCameraStream();
+        syncCameraUi();
+        subtitle.textContent = "Camera off.";
+        return;
+      }
+      startCamera(facingMode);
+      subtitle.textContent = facingMode === "environment" ? "Camera on (back)." : "Camera on (front).";
+    }
+
     function captureFrameBase64() {
-      if (!camStream || camVideo.readyState < 2) return null;
+      if (!cameraEnabled || !camStream || camVideo.readyState < 2) return null;
       const c = document.createElement("canvas");
       c.width = 192; c.height = 144;
       c.getContext("2d").drawImage(camVideo, 0, 0, 192, 144);
@@ -464,7 +513,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       if (/\[DIM_ON\]/.test(raw)) document.body.classList.add("dimmed");
       if (/\[DIM_OFF\]/.test(raw)) document.body.classList.remove("dimmed");
       if (/\[SLEEP\]/.test(raw)) isSleeping = true;
-      if (/\[WAKE\]/.test(raw)) { isSleeping = false; lastVisionCheck = Date.now(); }
+      if (/\[WAKE\]/.test(raw)) { isSleeping = false; lastVisionCheck = Date.now(); resumeMic(); }
       if (/\[WAVE\]/.test(raw)) triggerGesture("WAVE");
       if (/\[NOD\]/.test(raw)) triggerGesture("NOD");
       if (/\[SPIN\]/.test(raw)) triggerGesture("SPIN");
@@ -519,7 +568,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         });
       }
 
-      if (includeImage && !isSleeping) {
+      if (includeImage && cameraEnabled && !isSleeping) {
         const b64 = captureFrameBase64();
         if (b64) parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
       }
@@ -544,7 +593,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         }
 
         if (!raw) {
-          subtitle.textContent = `[v11] API error: ${lastErr || "no model responded"}`;
+          subtitle.textContent = `[v12] API error: ${lastErr || "no model responded"}`;
           return;
         }
 
@@ -561,9 +610,10 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         subtitle.scrollTop = 0;
         if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply, langCode);
       } catch (err) {
-        subtitle.textContent = `[v11] Network error: ${err.message || err}`;
+        subtitle.textContent = `[v12] Network error: ${err.message || err}`;
       } finally {
         isBusy = false;
+        if (!isSpeaking) resumeMic();
       }
     }
 
@@ -594,7 +644,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
           if (blob.size < 400) {
             subtitle.textContent = "Hold 🎙️ a bit longer to record.";
-            resumeMic();
+            setTimeout(() => { if (!isSpeaking) resumeMic(); }, 600);
             return;
           }
           subtitle.textContent = "Listening & detecting language...";
@@ -604,7 +654,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
             base64,
             mimeType: blob.type || "audio/webm"
           });
-          resumeMic();
+          setTimeout(() => { if (!isSpeaking) resumeMic(); }, 600);
         };
         mediaRecorder.start();
         isRecordingAudio = true;
@@ -612,7 +662,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         subtitle.textContent = "Recording (any language)... release to send.";
       } catch (_) {
         subtitle.textContent = "Mic recording permission denied.";
-        resumeMic();
+        setTimeout(() => { if (!isSpeaking) resumeMic(); }, 600);
       }
     }
 
@@ -621,15 +671,18 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       try { mediaRecorder.stop(); } catch (_) {}
     }
 
-    function resumeMic() {
-      micShouldRun = true;
-      if (!recog || isSleeping || isRecordingAudio) return;
-      setTimeout(() => { try { recog.start(); } catch (_) {} }, 350);
-    }
-
     function runInstantVoiceCommand(transcript) {
       if (/stop talking|be quiet|mute/i.test(transcript)) {
         stopSpeaking();
+        resumeMic();
+        return true;
+      }
+      if (/camera off|turn off camera/i.test(transcript)) {
+        setCameraEnabled(false);
+        return true;
+      }
+      if (/camera on|turn on camera/i.test(transcript)) {
+        setCameraEnabled(true);
         return true;
       }
       if (/go to sleep|stop watching/i.test(transcript)) {
@@ -659,7 +712,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { subtitle.textContent = "[v11] Speech recognition not supported."; return; }
+      if (!SR) { subtitle.textContent = "[v12] Speech recognition not supported."; return; }
       recog = new SR();
       recog.continuous = true; recog.lang = "en-US";
       recog.onresult = (e) => {
@@ -673,25 +726,26 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         askLuna(t, true);
       };
       recog.onend = () => {
-        if (!micShouldRun || isRecordingAudio) return;
-        setTimeout(() => { try { recog.start(); } catch (_) {} }, 500);
+        if (!micShouldRun || isRecordingAudio || isSpeaking) return;
+        setTimeout(safeStartRecog, 600);
       };
       micShouldRun = true;
-      try { recog.start(); } catch (_) {}
+      safeStartRecog();
     }
 
     async function wakeUp() {
       wakeOverlay.style.display = "none";
       if (!localStorage.getItem("gemini_key")) { keyModal.style.display = "flex"; return; }
-      await startCamera("user");
+      if (cameraEnabled) await startCamera("user");
+      else syncCameraUi();
       startMic();
       setInterval(() => {
-        if (!isSleeping && !isSpeaking && !isBusy && !isRecordingAudio && Date.now() - lastVisionCheck > 45000) {
+        if (cameraEnabled && !isSleeping && !isSpeaking && !isBusy && !isRecordingAudio && Date.now() - lastVisionCheck > 45000) {
           lastVisionCheck = Date.now();
           askLuna("Look at me and give a short comment.", true);
         }
       }, 12000);
-      askLuna("Short warm hi.", true);
+      askLuna("Short warm hi.", cameraEnabled);
     }
 
     pttBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); startAudioRecording(); });
@@ -699,7 +753,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     window.addEventListener("pointercancel", stopAudioRecording);
 
     wakeOverlay.onclick = wakeUp;
-    document.getElementById("camSwitch").onclick = async () => {
+    camToggleBtn.onclick = () => setCameraEnabled(!cameraEnabled);
+    camSwitchBtn.onclick = async () => {
+      if (!cameraEnabled) return;
       const nextMode = facingMode === "user" ? "environment" : "user";
       await startCamera(nextMode);
       subtitle.textContent = nextMode === "environment" ? "Switched to back camera." : "Switched to front camera.";
@@ -709,6 +765,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       const v = keyInput.value.trim();
       if (v) { localStorage.setItem("gemini_key", v); keyModal.style.display = "none"; wakeUp(); }
     };
+    syncCameraUi();
   </script>
 </body>
 </html>
