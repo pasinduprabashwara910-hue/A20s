@@ -81,7 +81,7 @@
   </div>
 
   <div id="wakeOverlay">
-    <h2>Tap anywhere to wake Luna 3D (v12)</h2>
+    <h2>Tap anywhere to wake Luna 3D (v13)</h2>
     <p>Camera, mic & live vision start automatically. Hold 🎙️ for any language.</p>
   </div>
 
@@ -93,7 +93,7 @@
     </div>
   </div>
 
-  <div id="subtitle">[v12] Loading 3D model...</div>
+  <div id="subtitle">[v13] Loading 3D model...</div>
 
   <script type="module">
     import * as THREE from "three";
@@ -127,12 +127,12 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     const camSwitchBtn = document.getElementById("camSwitch");
     keyInput.value = localStorage.getItem("gemini_key") || "";
 
-    const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.0;
     document.body.prepend(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -141,14 +141,14 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     camera.position.set(0, 1.35, 3.8);
     camera.lookAt(camTarget);
 
-    const hemiLight = new THREE.HemisphereLight(0xff9ce3, 0x22d3ee, 1.25);
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.0);
-    keyLight.position.set(2.2, 3.5, 2.8);
-    const pinkRim = new THREE.PointLight(0xff4fa3, 4.0, 10);
-    pinkRim.position.set(-2.2, 1.8, -1.5);
-    const cyanFill = new THREE.PointLight(0x38bdf8, 3.2, 10);
-    cyanFill.position.set(2.0, 1.2, -1.2);
-    scene.add(hemiLight, keyLight, pinkRim, cyanFill);
+    // Clean, balanced lighting that preserves original GLB colors
+    const ambient = new THREE.AmbientLight(0xffffff, 0.9);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xd8d8e8, 1.1);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    keyLight.position.set(2.0, 3.5, 3.0);
+    const backLight = new THREE.DirectionalLight(0xeef2ff, 0.7);
+    backLight.position.set(-2.0, 2.0, -2.5);
+    scene.add(ambient, hemiLight, keyLight, backLight);
 
     window.addEventListener("resize", () => {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -178,57 +178,13 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       return found;
     }
 
-    function enhanceMaterials(root) {
-      const fallbackPalette = [0xff85b3, 0x7dd3fc, 0xfde68a, 0xc4b5fd];
-      let idx = 0;
-
+    function preserveGltfTextures(root) {
       root.traverse((obj) => {
         if (!obj.isMesh) return;
         if (obj.morphTargetDictionary) morphMeshes.push(obj);
-
-        const objName = (obj.name || "").toLowerCase();
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-
         for (const mat of mats) {
-          if (!mat) continue;
-          if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
-
-          const matName = (mat.name || "").toLowerCase();
-          const isHairOrCard =
-            /hair|lash|brow|fur|fuzz|alpha|trans|lace/i.test(matName) ||
-            /hair|lash|brow|fur|fuzz/i.test(objName);
-
-          if (isHairOrCard) {
-            mat.transparent = true;
-            mat.alphaTest = Math.max(mat.alphaTest || 0, 0.5);
-            mat.depthWrite = true;
-            mat.side = THREE.DoubleSide;
-            mat.needsUpdate = true;
-            continue;
-          }
-
-          if (mat.alphaTest > 0 || (mat.transparent && mat.opacity > 0.85)) {
-            mat.alphaTest = 0;
-            mat.transparent = false;
-            mat.opacity = 1;
-            mat.depthWrite = true;
-          }
-
-          if (!mat.map && mat.color) {
-            const lum = mat.color.getHSL({ h: 0, s: 0, l: 0 }).l;
-            if (lum > 0.55) {
-              const tint = new THREE.Color(fallbackPalette[idx % fallbackPalette.length]);
-              mat.color.lerp(tint, 0.45);
-              idx++;
-            }
-          }
-
-          if ("roughness" in mat) mat.roughness = Math.min(mat.roughness ?? 0.7, 0.65);
-          if ("emissive" in mat && mat.emissive) {
-            mat.emissive.setHex(0x140b24);
-            mat.emissiveIntensity = 0.08;
-          }
-          mat.needsUpdate = true;
+          if (mat && mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
         }
       });
     }
@@ -255,7 +211,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
     new GLTFLoader().load("./girl.glb", (gltf) => {
       model = gltf.scene;
       scene.add(model);
-      enhanceMaterials(model);
+      preserveGltfTextures(model);
 
       bones = {
         head: findBone(model, [/head/]),
@@ -291,9 +247,9 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         mixer = new THREE.AnimationMixer(model);
         playMoodClip("idle");
       }
-      subtitle.textContent = "[v12] Ready! Tap to wake Luna.";
+      subtitle.textContent = "[v13] Ready! Tap to wake Luna.";
     }, undefined, () => {
-      subtitle.textContent = "[v12] Could not load girl.glb — check filename and repo root.";
+      subtitle.textContent = "[v13] Could not load girl.glb — check filename and repo root.";
     });
 
     function setMorph(patterns, value) {
@@ -312,8 +268,6 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
       requestAnimationFrame(animate);
       const dt = clock.getDelta();
       const t = clock.elapsedTime;
-
-      pinkRim.color.setHSL((0.92 + Math.sin(t * 0.4) * 0.08 + 1) % 1, 0.9, 0.62);
 
       if (model) {
         if (mixer) {
@@ -593,7 +547,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         }
 
         if (!raw) {
-          subtitle.textContent = `[v12] API error: ${lastErr || "no model responded"}`;
+          subtitle.textContent = `[v13] API error: ${lastErr || "no model responded"}`;
           return;
         }
 
@@ -610,7 +564,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
         subtitle.scrollTop = 0;
         if (!isSleeping || /\[WAKE\]/.test(raw)) speak(reply, langCode);
       } catch (err) {
-        subtitle.textContent = `[v12] Network error: ${err.message || err}`;
+        subtitle.textContent = `[v13] Network error: ${err.message || err}`;
       } finally {
         isBusy = false;
         if (!isSpeaking) resumeMic();
@@ -712,7 +666,7 @@ Optional actions: [CAM_FRONT], [CAM_BACK], [SLEEP], [WAKE], [DIM_ON], [DIM_OFF],
 
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { subtitle.textContent = "[v12] Speech recognition not supported."; return; }
+      if (!SR) { subtitle.textContent = "[v13] Speech recognition not supported."; return; }
       recog = new SR();
       recog.continuous = true; recog.lang = "en-US";
       recog.onresult = (e) => {
